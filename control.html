@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Queen Clash Control</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}body{background:#fbf1dc;color:#0a1440;font:15px system-ui,sans-serif;padding:16px;max-width:460px;margin:auto}
+h1{font-size:20px}h2{font-size:15px;margin:20px 0 8px}p{font-size:13px;margin-bottom:8px}
+#msg{min-height:30px;color:#8a5a00;position:sticky;top:0;background:#fbf1dc;padding:6px 0;font-weight:600}
+input,textarea{width:100%;background:#fff;border:1px solid #d5b061;border-radius:8px;font:inherit;padding:9px;margin-bottom:8px;color:inherit}
+button{display:inline-flex;align-items:center;gap:8px;background:#fff;border:1px solid #c99a2e;border-radius:8px;color:inherit;font:600 13px system-ui;padding:8px 12px;margin:0 4px 8px 0}
+button.on{background:#0a1440;color:#ffd45a}button:disabled{opacity:.5}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
+</style></head><body>
+<h1>Queen Clash control</h1><div id="msg" role="status">Connecting...</div>
+<input id="pin" type="password" inputmode="numeric" placeholder="PIN">
+<h2>Screen</h2><div id="steps"></div>
+<h2>Change one participant</h2>
+<input id="n" list="dl" placeholder="Name"><datalist id="dl"></datalist>
+<input id="t" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Time in seconds">
+<input id="pl" placeholder="Place">
+<button id="one">Update participant</button>
+<h2>All participants</h2>
+<p>One per line: Name, time, place. Time and place can be left empty.</p>
+<textarea id="all" rows="12" placeholder="Fathima, 12.34, Kozhikode"></textarea>
+<button id="save">Save list</button>
+<script>
+const URL_='https://lxzvpmbhgiooqsjfkzfz.supabase.co',KEY='sb_publishable_OwmIe3U6M2GvIpcWi4akiw_z4yEOsqv';
+const $=s=>document.querySelector(s),say=t=>$('#msg').textContent=t;let dirty=false,busy=false,step=0;
+[['Waiting','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18'],['Scroll all names','M12 19V5M6 11l6-6 6 6'],['Top 10 shuffle','M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4'],['Final ranking','M4 6h16M4 12h11M4 18h7'],['Winners','M4 18h16M4 15L3 6l5 4 4-6 4 6 5-4-1 9z']].forEach(([t,d],i)=>{const b=document.createElement('button');b.innerHTML=`<svg viewBox="0 0 24 24"><path d="${d}"/></svg>${t}`;b.onclick=()=>run(async()=>{await rpc('set_finale_step',{p_step:i});return t+' sent'});$('#steps').append(b)});
+try{$('#pin').value=sessionStorage.getItem('pin')||''}catch(e){}
+const rows=()=>$('#all').value.split('\n').map(l=>l.split(/[,|\t]/).map(s=>s.trim())).filter(r=>r[0]);
+function names(){$('#dl').replaceChildren(...rows().map(r=>new Option(r[0])))}
+async function rpc(fn,body){const r=await fetch(URL_+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({p_pin:$('#pin').value.trim(),...body}),signal:AbortSignal.timeout(10000)});
+ if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.message==='wrong pin'?'Wrong PIN':e.message||r.status)}
+ try{sessionStorage.setItem('pin',$('#pin').value.trim())}catch(e){}}
+async function run(job){if(!$('#pin').value.trim())return say('Enter the PIN first');if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);say('Sending...');
+ try{say(await job())}catch(e){say('Failed: '+e.message)}
+ busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);load()}
+async function save(){const list=rows();
+ const bad=list.find(r=>r[1]&&!(+r[1]>0));if(bad)throw Error('wrong time for '+bad[0]);
+ const top=list.filter(r=>+r[1]>0).sort((a,b)=>a[1]-b[1]);if(top.length<3)throw Error('give a time to at least 3 participants');
+ const keep=step;
+ await rpc('set_finale_config',{p_names:list.map(r=>[r[0],r[1]||'',r.slice(2).join(', ')].join('|')),p_p1:top[0][0],p_p2:top[1][0],p_p3:top[2][0]});
+ await rpc('set_finale_step',{p_step:keep});dirty=false;return 'Saved'}
+$('#save').onclick=()=>run(save);
+$('#all').oninput=()=>{dirty=true;names()};
+$('#n').onchange=()=>{const r=rows().find(r=>r[0]===$('#n').value.trim());$('#t').value=r?.[1]||'';$('#pl').value=r?.slice(2).join(', ')||''};
+$('#one').onclick=()=>run(async()=>{const n=$('#n').value.trim();if(!n)throw Error('type a name');const list=rows(),row=[n,$('#t').value,$('#pl').value.trim()],i=list.findIndex(r=>r[0]===n);
+ i<0?list.push(row):list[i]=row;$('#all').value=list.map(r=>r.join(', ')).join('\n');dirty=true;names();return await save()});
+async function load(){try{const r=await fetch(URL_+'/rest/v1/finale_control?id=eq.1&select=*',{headers:{apikey:KEY},cache:'no-store'});if(!r.ok)throw 0;const d=(await r.json())[0];
+ if(!busy)step=d.step;document.querySelectorAll('#steps button').forEach((b,i)=>b.classList.toggle('on',i===d.step));
+ if(!dirty&&document.activeElement!==$('#all')){$('#all').value=(d.names||[]).map(l=>l.split('|').join(', ').replace(/(, )+$/,'')).join('\n');names()}
+ if(/^(Connecting|Offline)/.test($('#msg').textContent))say('Connected')}catch(e){say('Offline: cannot reach Supabase')}}
+load();setInterval(load,3000);
+</script></body></html>
