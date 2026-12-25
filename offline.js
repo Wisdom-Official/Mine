@@ -111,12 +111,20 @@ async function run(){
  show(done?'ok':'')}
 async function flush(){if(busy)return;busy=true;try{navigator.locks?await navigator.locks.request('df-sync',run):await run()}finally{busy=false}}
 
-let pill,hide;
+let pill,hide,last='';
+const CLOUD='<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4.25 4.25 0 0 1-.5 8.5z"/>';
+const ICON={off:CLOUD+'<path d="M3 3l18 18"/>',sync:'<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 3v5h5M4 13a8 8 0 0 0 14.5 4.500L20 16M20 21v-5h-5"/>',ok:CLOUD+'<path d="M9 13l2 2 4-4"/>',bad:CLOUD+'<path d="M12 9.500v3.500M12 15.500v.01"/>'};
+function place(){const b=document.querySelector('#app .bl2');
+ if(b){const h=b.parentElement;if(pill.parentElement!==h)h.insertBefore(pill,h.querySelector('.ib'))}else if(pill.parentElement!==document.body)document.body.append(pill);
+ pill.classList.toggle('in',!!b)}
 async function show(s){
  if(!document.body)return;const q=await all('ops'),bad=q.filter(o=>o.fail).length,n=q.length;
- if(!pill){pill=document.createElement('button');pill.style.cssText='position:fixed;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 88px);z-index:99;border:0;border-radius:99px;padding:7px 12px;font:600 12px system-ui;color:#fff;box-shadow:0 3px 12px #0005';pill.onclick=async()=>{const f=(await all('ops')).filter(o=>o.fail);if(f.length&&window.confirm('Sync failed:\n'+f.map(o=>o.table+': '+o.fail).join('\n')+'\n\nRetry?')){for(const o of f){delete o.fail;delete o.base;await put('ops',o)}}tries=0;flush()};document.body.append(pill)}
- const[text,color]=!navigator.onLine?[n?'Saved Locally · Waiting for Internet':'Offline','#b45309']:s=='syncing'?['Syncing','#2563eb']:bad?['Sync Failed','#be123c']:s=='saved'?['Saved Locally','#6d28d9']:n?['Saved Locally · will retry','#6d28d9']:['Synced Successfully','#047857'];
- pill.textContent=text+(n?' ('+n+')':'');pill.style.background=color;pill.hidden=false;clearTimeout(hide);
+ if(!pill){const css=document.createElement('style');css.textContent='#dfs{position:fixed;right:12px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:99;width:36px;height:36px;border-radius:50%;border:1px solid #0001;background:#fffdf7;box-shadow:0 2px 10px #0002;display:grid;place-items:center;padding:0}#dfs[hidden]{display:none}#dfs.in{position:relative;right:auto;top:auto;flex:none;margin-right:6px}#dfs svg{width:20px;height:20px}#dfs.sync svg{animation:dfr 1s linear infinite}#dfs b{position:absolute;right:-3px;bottom:-3px;min-width:16px;height:16px;border-radius:9px;background:currentColor;font:700 10px/16px system-ui}#dfs b span{color:#fff}@keyframes dfr{to{transform:rotate(360deg)}}';document.head.append(css);
+  pill=document.createElement('button');pill.id='dfs';pill.onclick=async()=>{const f=(await all('ops')).filter(o=>o.fail);if(f.length&&window.confirm('Sync failed:\n'+f.map(o=>o.table+': '+o.fail).join('\n')+'\n\nRetry?')){for(const o of f){delete o.fail;delete o.base;await put('ops',o)}}else if(!f.length)window.alert(last);tries=0;flush()};document.body.append(pill);new MutationObserver(place).observe(document.getElementById('app'),{childList:true,subtree:true})}
+ const[k,color,text]=!navigator.onLine?['off','#b45309',n?'Saved Locally · Waiting for Internet':'Offline']:s=='syncing'?['sync','#2563eb','Syncing']:bad?['bad','#be123c','Sync Failed']:n?['sync','#6d28d9','Saved Locally']:['ok','#047857','Synced Successfully'];
+ last=text+(n?' ('+n+')':'');pill.title=last;pill.setAttribute('aria-label',last);pill.style.color=color;pill.classList.toggle('sync',s=='syncing');
+ pill.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+ICON[k]+'</svg>'+(n?'<b><span>'+n+'</span></b>':'');
+ pill.hidden=false;place();clearTimeout(hide);
  if(!n&&navigator.onLine)hide=setTimeout(()=>pill.hidden=true,2500)}
 
 window.DF={fetch:dfFetch,init(c){sb=c;
