@@ -46,7 +46,7 @@ async function read(req,u,t){
 
 async function write(req,u,t){
  const upsert=(req.headers.get('prefer')||'').includes('resolution='),headers=Object.fromEntries(req.headers);
- let body=await req.text();
+ let body=await swap(await req.text());u=new URL(await swap(u.href));
  if(req.method=='POST'&&!upsert){const a=[].concat(JSON.parse(body)).map(r=>({id:crypto.randomUUID(),...r}));body=JSON.stringify(Array.isArray(JSON.parse(body))?a:a[0]);u.searchParams.delete('columns')}
  const op={uid,table:t,method:req.method,url:u.href,headers,body,at:Date.now()};
  if(req.method=='PATCH')op.base=(await rows(t)).find(r=>test(r,u))?.updated_at;
@@ -83,8 +83,10 @@ async function send(op){
  const u=new URL(op.url);
  if(op.method=='PATCH'&&op.base){const c=await net(op.url,{headers:{...h,accept:'application/json',prefer:''}});if(c.ok){const s=(await c.json())[0];if(s?.updated_at&&s.updated_at!==op.base)return{fail:'Conflict: changed on another device'}}}
  if(op.method=='PATCH')h.prefer='return=representation';
+ const temp=op.method=='POST'&&(op.rows||[]).some(x=>String(x.id).startsWith('tmp-'));
+ if(temp){h.prefer=(h.prefer||'').replace(/,?return=\w+/,'')+',return=representation';h.accept='application/json';u.searchParams.delete('select')}
  let r=await net(u,{method:op.method,headers:h,body:op.method=='DELETE'&&!body?undefined:body});
- if(r.ok)return{data:op.method=='PATCH'?await r.json():null};
+ if(r.ok){if(temp)return{ids:[].concat(await r.json())};return{data:op.method=='PATCH'?await r.json():null}}
  let e=await r.json().catch(()=>({}));
  if(r.status>=500||[401,408,429].includes(r.status))throw new Error('retry');
  if(e.code=='23505'&&op.method=='POST'){const ids=[].concat(JSON.parse(op.body)).map(x=>x.id).filter(Boolean);if(ids.length){const c=await net(u.origin+u.pathname+'?select=id&id=in.('+ids+')',{headers:{...h,accept:'application/json'}});if(c.ok&&(await c.json()).length==ids.length)return{}}}
@@ -92,7 +94,11 @@ async function send(op){
  return{fail:e.message||'Error '+r.status}}
 
 /* numeric-id tables: swap temporary ids for server ids */
-async function remap(op,real){const map=(op.rows||[]).map((r,i)=>[r.id,real[i]?.id]);for(const o of await all('ops')){if(o.n==op.n)continue;let s=JSON.stringify(o);for(const[a,b]of map)if(b!=null)s=s.split('eq.'+a).join('eq.'+b).split('"'+a+'"').join(JSON.stringify(b));await put('ops',JSON.parse(s,(k,v)=>v))}for(const r of op.rows||[])await del('rows',key(op.table,r));for(const r of real)await put('rows',r,key(op.table,r))}
+async function remap(op,real){const map=(op.rows||[]).map((r,i)=>[String(r.id),real[i]?.id]).filter(([a,b])=>a.startsWith('tmp-')&&b!=null);
+ for(const[a,b]of map)await put('http',String(b),'map|'+a);
+ for(const o of await all('ops')){if(o.n==op.n)continue;let x=JSON.stringify(o);if(!map.some(([a])=>x.includes(a)))continue;for(const[a,b]of map)x=x.split(a).join(b);const y=JSON.parse(x);if(o.form)y.form=o.form;if(o.blob)y.blob=o.blob;await put('ops',y)}
+ for(const r of op.rows||[])await del('rows',key(op.table,r));for(const r of real)await put('rows',r,key(op.table,r))}
+async function swap(x){for(const a of new Set(x.match(/tmp-[0-9a-f-]{36}/g)||[])){const b=await tx('http','readonly',o=>o.get('map|'+a));if(b)x=x.split(a).join(b)}return x}
 
 async function run(){
  if(!sb||!navigator.onLine)return show();
@@ -120,7 +126,7 @@ function place(){const b=document.querySelector('#app .bl2');
 async function show(s){
  if(!document.body)return;const q=await all('ops'),bad=q.filter(o=>o.fail).length,n=q.length;
  if(!pill){const css=document.createElement('style');css.textContent='#dfs{position:fixed;right:12px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:99;width:36px;height:36px;border-radius:50%;border:1px solid #0001;background:#fffdf7;box-shadow:0 2px 10px #0002;display:grid;place-items:center;padding:0}#dfs[hidden]{display:none}#dfs.in{position:relative;right:auto;top:auto;flex:none;margin-right:6px}#dfs svg{width:20px;height:20px}#dfs.sync svg{animation:dfr 1s linear infinite}#dfs b{position:absolute;right:-3px;bottom:-3px;min-width:16px;height:16px;border-radius:9px;background:currentColor;font:700 10px/16px system-ui}#dfs b span{color:#fff}@keyframes dfr{to{transform:rotate(360deg)}}';document.head.append(css);
-  pill=document.createElement('button');pill.id='dfs';pill.onclick=async()=>{const f=(await all('ops')).filter(o=>o.fail);if(f.length&&window.confirm('Sync failed:\n'+f.map(o=>o.table+': '+o.fail).join('\n')+'\n\nRetry?')){for(const o of f){delete o.fail;delete o.base;await put('ops',o)}}else if(!f.length)window.alert(last);tries=0;flush()};document.body.append(pill);new MutationObserver(place).observe(document.getElementById('app'),{childList:true,subtree:true})}
+  pill=document.createElement('button');pill.id='dfs';pill.onclick=async()=>{const f=(await all('ops')).filter(o=>o.fail);if(f.length&&window.confirm('Sync failed:\n'+f.map(o=>o.table+': '+o.fail).join('\n')+'\n\nRetry?')){for(const o of f){delete o.fail;delete o.base;await put('ops',o)}}else if(f.length&&window.confirm('Remove the failed change? It will NOT be saved to the server.')){for(const o of f){for(const r of o.rows||[])if(String(r.id).startsWith('tmp-'))await del('rows',key(o.table,r));await del('ops',o.n)}}else if(!f.length)window.alert(last);tries=0;flush()};document.body.append(pill);new MutationObserver(place).observe(document.getElementById('app'),{childList:true,subtree:true})}
  const[k,color,text]=!navigator.onLine?['off','#b45309',n?'Saved Locally · Waiting for Internet':'Offline']:s=='syncing'?['sync','#2563eb','Syncing']:bad?['bad','#be123c','Sync Failed']:n?['sync','#6d28d9','Saved Locally']:['ok','#047857','Synced Successfully'];
  last=text+(n?' ('+n+')':'');pill.title=last;pill.setAttribute('aria-label',last);pill.style.color=color;pill.classList.toggle('sync',s=='syncing');
  pill.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+ICON[k]+'</svg>'+(n?'<b><span>'+n+'</span></b>':'');
